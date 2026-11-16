@@ -11,7 +11,7 @@ namespace WindowClip;
 static class Probes
 {
     const string Usage = "probes: record <target> <sec> <outDir> [App|System|Off] | buffer <target> <runSec> <clipSec> <outDir> [App|System|Off] | " +
-                         "sync <outDir> | export <file> [limitMB] | popup <file> <target> <png> | settings <png> | tray <outDir> | " +
+                         "sync <outDir> | export <file> [limitMB] | popup <file> <target> <png> | settings <png> | tray <outDir> | trayicons <png> | " +
                          "editor <file> <outDir> <startSec> <endSec> <SmallMp4|Gif|Webm> [mute] [limit=<MB>]";
 
     public static int Run(string[] a, Settings s)
@@ -26,6 +26,7 @@ static class Probes
                 case "export": if (a.Length > 2) s.ShareLimitMB = Num(a[2]); Export(a[1], s).GetAwaiter().GetResult(); break;
                 case "popup": Popup(a[1], Target(a[2]), a[3], s); break;
                 case "settings": SettingsShot(a[1], s); break;
+                case "trayicons": TrayIcons(a[1]); break;
                 case "tray": return Tray(a[1], s);
                 case "editor":
                     // Extra words after the kind: "mute", and "limit=7.5" for the size the editor opens with.
@@ -400,6 +401,33 @@ static class Probes
     {
         using (var fs = File.Create(png)) await f.Core!.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, fs);
         Console.WriteLine($"OK editor shot -> {png}");
+    }
+
+    /// <summary>Idle, buffering and recording tray icons at 16, 20, 24 and 32 px, 1:1 and 8x, on a dark and a light taskbar.</summary>
+    static void TrayIcons(string png)
+    {
+        int[] sizes = [16, 20, 24, 32];
+        Color[] states = [TrayApp.Idle, TrayApp.Armed, TrayApp.OnAir];
+        const int Zoom = 8, Cell = 32 * Zoom + 16;
+        using var sheet = new Bitmap(sizes.Length * Cell + 16, states.Length * 2 * (Cell + 48));
+        using var g = Graphics.FromImage(sheet);
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+        int y = 0;
+        foreach (var bg in new[] { Color.FromArgb(0x1C, 0x1C, 0x1C), Color.FromArgb(0xEE, 0xEE, 0xEE) })
+            foreach (var st in states)
+            {
+                using (var b = new SolidBrush(bg)) g.FillRectangle(b, 0, y, sheet.Width, Cell + 48);
+                for (int i = 0; i < sizes.Length; i++)
+                {
+                    using var icon = TrayApp.TallyBitmap(st, sizes[i]);
+                    g.DrawImage(icon, 16 + i * Cell, y + 8);
+                    g.DrawImage(icon, new Rectangle(16 + i * Cell, y + 48, sizes[i] * Zoom, sizes[i] * Zoom));
+                }
+                y += Cell + 48;
+            }
+        sheet.Save(png);
+        Console.WriteLine($"OK tray icons -> {png}");
     }
 
     static void SettingsShot(string png, Settings s) =>

@@ -12,7 +12,7 @@ sealed class TrayApp : ApplicationContext
     readonly NotifyIcon _tray;
     readonly HotkeyWindow _hotkeys = new();
     readonly SynchronizationContext _ui;
-    readonly Icon _idleIcon = Tally(Idle, filled: false), _armedIcon = Tally(Armed, filled: true), _onAirIcon = Tally(OnAir, filled: true);
+    readonly Icon _idleIcon = Tally(Idle), _armedIcon = Tally(Armed), _onAirIcon = Tally(OnAir);
     readonly System.Windows.Forms.Timer _tick = new() { Interval = 1000 };
     Recording? _rec;
     ReplayBuffer? _buf;
@@ -263,18 +263,41 @@ sealed class TrayApp : ApplicationContext
     /// <summary>The app icon (tally lamp in its housing) for windows and the taskbar; the tray keeps the bare state dot.</summary>
     public static Icon AppIcon() => new(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("WindowClip.ico")!);
 
-    /// <summary>Tally lamp: hollow ring when idle, filled when the camera is live.</summary>
-    public static Icon Tally(Color c, bool filled, int size = 0)
+    /// <summary>Tray icon: the app icon's lamp (tools/make-icon.ps1) with the lens in the state's colour: grey idle, green buffering, red recording.</summary>
+    public static Icon Tally(Color lens, int size = 0)
     {
-        if (size == 0) size = SystemInformation.SmallIconSize.Width;
-        using var bmp = new Bitmap(size, size);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float inset = size * 0.12f, d = size - inset * 2;
-            if (filled) { using var b = new SolidBrush(c); g.FillEllipse(b, inset, inset, d, d); }
-            else { using var p = new Pen(c, Math.Max(1.5f, size / 10f)); g.DrawEllipse(p, inset + 1, inset + 1, d - 2, d - 2); }
-        }
+        using var bmp = TallyBitmap(lens, size == 0 ? SystemInformation.SmallIconSize.Width : size);
         return Icon.FromHandle(bmp.GetHicon());
+    }
+
+    /// <summary>Same geometry as make-icon.ps1 at small sizes: housing edge to edge (a margin would cost the lens whole pixels at 16 px),
+    /// lens 0.34 of the box, lit from above and a third darker at the rim. The 1 px edge keeps the housing visible on a dark taskbar.</summary>
+    public static Bitmap TallyBitmap(Color lens, int size)
+    {
+        var bmp = new Bitmap(size, size);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        float r = size * 0.22f, d = r * 2, e = size - 0.5f;
+        using (var box = new GraphicsPath())
+        {
+            box.AddArc(0.5f, 0.5f, d, d, 180, 90); box.AddArc(e - d, 0.5f, d, d, 270, 90);
+            box.AddArc(e - d, e - d, d, d, 0, 90); box.AddArc(0.5f, e - d, d, d, 90, 90);
+            box.CloseFigure();
+            using var fill = new SolidBrush(Color.FromArgb(0x2D, 0x2D, 0x2D));
+            using var edge = new Pen(Color.FromArgb(0x4A, 0x4A, 0x4A), 1f);
+            g.FillPath(fill, box);
+            g.DrawPath(edge, box);
+        }
+        float lr = size * 0.34f, c = size / 2f;
+        var rim = Color.FromArgb(lens.R * 2 / 3, lens.G * 2 / 3, lens.B * 2 / 3);
+        // A gradient fill is never antialiased, so a smooth rim-coloured disc goes down first and the gradient sits half a pixel inside it.
+        using (var rimBrush = new SolidBrush(rim)) g.FillEllipse(rimBrush, c - lr, c - lr, lr * 2, lr * 2);
+        float ir = lr - 0.5f;
+        using var disc = new GraphicsPath();
+        disc.AddEllipse(c - ir, c - ir, ir * 2, ir * 2);
+        using var glow = new PathGradientBrush(disc) { CenterPoint = new PointF(c, c - lr * 0.25f), CenterColor = lens, SurroundColors = [rim] };
+        g.FillPath(glow, disc);
+        return bmp;
     }
 }
