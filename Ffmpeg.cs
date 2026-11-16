@@ -69,6 +69,8 @@ static class Ffmpeg
     /// but its colour conversion is wrong (26 dB PSNR against SMPTE bars, 47 dB for this path), so it stays on swscale.
     /// gfxcapture timestamps count from its own first frame, so showinfo prints each captured frame as it arrives and
     /// <see cref="LiveFfmpeg.FirstFrameTicks"/> notes when frame 0 did: the only link between the video's t=0 and the audio clock.
+    /// The crop takes a window to multiples of 16, centred, so at most 8 px go from each edge: h264_amf gave a 946 px wide window a
+    /// green right-hand column in Brave (see <see cref="Exporter.Align"/>).
     /// It runs inline at up to CaptureFps short lines a second. A split branch that kept only frame 0 stalled the encoder
     /// (select) or ended the whole capture (trim) in FFmpeg 8.
     /// </summary>
@@ -77,7 +79,7 @@ static class Ffmpeg
         string what = t.IsScreen ? $"hmonitor={t.Monitor.ToInt64()}" : $"hwnd={t.Hwnd.ToInt64()}";
         return ["-filter_complex",
             $"gfxcapture={what}:max_framerate={s.CaptureFps}:capture_cursor={(s.CaptureCursor ? 1 : 0)}:width=-2:height=-2," +
-            $"showinfo=checksum=0,hwdownload,format=bgra,fps={s.CaptureFps},format=nv12[video]",
+            $"showinfo=checksum=0,hwdownload,format=bgra,crop=trunc(iw/{Exporter.Align})*{Exporter.Align}:trunc(ih/{Exporter.Align})*{Exporter.Align},fps={s.CaptureFps},format=nv12[video]",
             "-map", "[video]"];
     }
 

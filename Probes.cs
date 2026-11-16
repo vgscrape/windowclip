@@ -11,7 +11,8 @@ namespace WindowClip;
 static class Probes
 {
     const string Usage = "probes: record <target> <sec> <outDir> [App|System|Off] | buffer <target> <runSec> <clipSec> <outDir> [App|System|Off] | " +
-                         "sync <outDir> | export <file> [limitMB] | popup <file> <target> <png> | settings <png> | tray <outDir>";
+                         "sync <outDir> | export <file> [limitMB] | popup <file> <target> <png> | settings <png> | tray <outDir> | " +
+                         "editor <file> <outDir> <startSec> <endSec> <SmallMp4|Gif|Webm> [mute]";
 
     public static int Run(string[] a, Settings s)
     {
@@ -26,6 +27,7 @@ static class Probes
                 case "popup": Popup(a[1], Target(a[2]), a[3], s); break;
                 case "settings": SettingsShot(a[1], s); break;
                 case "tray": return Tray(a[1], s);
+                case "editor": return Editor(a[1], a[2], Num(a[3]), Num(a[4]), Enum.Parse<ExportKind>(a[5]), a.ElementAtOrDefault(6) == "mute", s);
                 default: throw new ArgumentException(Usage);
             }
             return 0;
@@ -208,6 +210,7 @@ static class Probes
             try { path = await Exporter.ExportAsync(file, kind, s); }
             catch (TooLongForLimitException e) { Console.WriteLine($"OK export {kind} refused: {e.Message}"); continue; }
             long bytes = new FileInfo(path).Length;
+            await CheckAligned(kind, path);
             if (s.ShareLimitMB > 0 && bytes > s.ShareLimitMB * 1_000_000L) throw new InvalidOperationException($"{kind} is {bytes / 1e6:0.00} MB, over the {s.ShareLimitMB} MB limit");
             Console.WriteLine($"OK export {kind} {bytes / 1e6:0.00} MB in {sw.Elapsed.TotalSeconds:0.0}s -> {path}");
         }
@@ -317,6 +320,83 @@ static class Probes
             if (sw.ElapsedMilliseconds > ms) throw new TimeoutException($"waited {ms} ms for {what}");
             await Task.Delay(50);
         }
+    }
+
+    /// <summary>Video exports must be multiples of 16 on both sides; anything else came out with a green edge in Brave (see Exporter.Align).</summary>
+    static async Task CheckAligned(ExportKind kind, string path)
+    {
+        if (kind == ExportKind.Gif) return;
+        var info = await Exporter.ProbeAsync(path);
+        if (info.Width % Exporter.Align != 0 || info.Height % Exporter.Align != 0)
+            throw new InvalidOperationException($"{Path.GetFileName(path)} is {info.Width}x{info.Height}, not a multiple of {Exporter.Align}");
+    }
+
+    /// <summary>
+    /// The editor as a person uses it, in a window placed off-screen: waits for the clip to play, moves the playhead and presses I and O
+    /// on the page, ticks No sound, clicks an export button, then checks the file's length, size and sound. Saves the window before
+    /// and after the export (editor-loaded.png, editor-done.png in outDir).
+    /// </summary>
+    static int Editor(string file, string outDir, double start, double end, ExportKind kind, bool mute, Settings s)
+    {
+        Directory.CreateDirectory(outDir);
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        int code = 1;
+        var f = new EditorForm(file, s) { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
+        f.Shown += async (_, _) =>
+        {
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var (w, h) = await f.Loaded.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                Console.WriteLine($"OK editor loaded {Path.GetFileName(file)} ({w}x{h}) in {sw.Elapsed.TotalSeconds:0.0}s");
+                await Task.Delay(1500); // the filmstrip lands after the video
+                await Shot(f, Path.Combine(outDir, "editor-loaded.png"));
+                string js = string.Create(CultureInfo.InvariantCulture, $$"""
+                    (() => {
+                      const key = k => dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+                      const v = document.getElementById('v');
+                      v.currentTime = {{end}}; key('o');
+                      v.currentTime = {{start}}; key('i');
+                      if ({{(mute ? "true" : "false")}}) document.getElementById('mute').click();
+                      document.querySelector('.export[data-kind="{{kind}}"]').click();
+                      return document.getElementById('kept').textContent;
+                    })()
+                    """);
+                string kept = await f.Core!.ExecuteScriptAsync(js);
+                Console.WriteLine($"OK editor kept {kept}, exporting {kind}{(mute ? " without sound" : "")}");
+                sw.Restart();
+                string path = await f.Exported.Task.WaitAsync(TimeSpan.FromMinutes(5)) ?? throw new InvalidOperationException("export failed; see log.txt");
+                await Task.Delay(300);
+                await Shot(f, Path.Combine(outDir, "editor-done.png"));
+                await CheckAligned(kind, path);
+                var info = await Exporter.ProbeAsync(path);
+                // A GIF's frames are 1/15 s apart and a cut lands on the frame before; video cuts land within a frame or two.
+                double tol = kind == ExportKind.Gif ? 0.2 : 0.12;
+                if (Math.Abs(info.DurationSec - (end - start)) > tol) throw new InvalidOperationException($"export is {info.DurationSec:0.00}s, expected {end - start:0.00}s");
+                if (mute && info.HasAudio) throw new InvalidOperationException("export still has sound after No sound");
+                Console.WriteLine($"OK editor {kind} {info.Width}x{info.Height} {info.DurationSec:0.00}s{(info.HasAudio ? " with sound" : " silent")} " +
+                                  $"{new FileInfo(path).Length / 1e6:0.00} MB in {sw.Elapsed.TotalSeconds:0.0}s -> {path}");
+                code = 0;
+            }
+            catch (Exception e)
+            {
+                // Say what the page itself saw: a video that never loads gives no other clue.
+                string page = f.Core == null ? "no WebView2" : await f.Core.ExecuteScriptAsync(
+                    "(() => { const v = document.getElementById('v'); return JSON.stringify({ src: v.src, ready: v.readyState, net: v.networkState, err: v.error?.code, " +
+                    "msg: v.error?.message, shown: document.getElementById('empty').textContent, status: document.getElementById('status').textContent }); })()");
+                Console.WriteLine($"FAIL editor: {e.Message} page {page}");
+            }
+            finally { f.Close(); Application.ExitThread(); }
+        };
+        f.Show();
+        Application.Run(new ApplicationContext());
+        return code;
+    }
+
+    static async Task Shot(EditorForm f, string png)
+    {
+        using (var fs = File.Create(png)) await f.Core!.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, fs);
+        Console.WriteLine($"OK editor shot -> {png}");
     }
 
     static void SettingsShot(string png, Settings s) =>

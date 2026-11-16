@@ -36,31 +36,31 @@ sealed class ClipPopup : Form
 
         float k = DeviceDpi / 96f;
         int D(int px) => (int)Math.Round(px * k);
-        ClientSize = new Size(D(452), D(152));
+        ClientSize = new Size(D(516), D(152));
 
         var pic = new PictureBox { Image = thumb, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Bounds = new Rectangle(D(12), D(12), D(160), D(90)) };
         var title = new Label
         {
             Text = $"{target.Name} · {Length(durationSec)}",
-            Font = _titleFont, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(10), D(232), D(26)),
+            Font = _titleFont, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(10), D(296), D(26)),
         };
         var detail = new Label
         {
             Text = $"{Mb(new FileInfo(clip).Length)} · {audio}",
-            ForeColor = Secondary, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(38), D(256), D(18)),
+            ForeColor = Secondary, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(38), D(320), D(18)),
         };
         var windowTitle = new Label
         {
-            Text = target.Title, ForeColor = Secondary, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(58), D(256), D(18)),
+            Text = target.Title, ForeColor = Secondary, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(58), D(320), D(18)),
         };
-        var close = MakeButton("✕", D(420), D(8), D(24), D(24), (_, _) => Close());
+        var close = MakeButton("✕", D(484), D(8), D(24), D(24), (_, _) => Close());
         close.FlatAppearance.BorderSize = 0;
         close.BackColor = Bg;
 
         _status = new Label
         {
             Text = "Copy puts the file on the clipboard.",
-            ForeColor = Secondary, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(80), D(256), D(18)),
+            ForeColor = Secondary, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(D(184), D(80), D(320), D(18)),
         };
 
         int y = D(112), h = D(28), x = D(12);
@@ -71,6 +71,8 @@ sealed class ClipPopup : Form
             Row("Smaller MP4", D(100), (s1, _) => Export((Button)s1!, ExportKind.SmallMp4)),
             Row("GIF", D(56), (s1, _) => Export((Button)s1!, ExportKind.Gif)),
             Row("WebM", D(64), (s1, _) => Export((Button)s1!, ExportKind.Webm)),
+            // Trimming happens in the editor, so the popup closes rather than sitting over it.
+            Row("Edit", D(58), (_, _) => { new EditorForm(_clip, _s).Show(); Close(); }),
             Row("Show in folder", D(116), (_, _) => Process.Start("explorer.exe", $"/select,\"{_clip}\"")),
         ]);
 

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WindowClip editor</title>
+<style>
+/* Same flyout palette as the popup and Settings (DESIGN.md). The kept stretch is plain white on the filmstrip; red and green stay
+   reserved for the tally meaning (recording, buffering). */
+:root {
+  --bg: #202020; --button: #2D2D2D; --hover: #383838; --edge: #3A3A3A; --text: #FFFFFF; --secondary: #A0A0A0; --error: #FF8A80;
+  --cut: rgba(0, 0, 0, 0.62);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 9pt "Segoe UI Variable Text", "Segoe UI", sans-serif; user-select: none; }
+body { display: flex; flex-direction: column; }
+#stage { flex: 1; min-height: 0; background: #000; position: relative; display: flex; align-items: center; justify-content: center; }
+/* Fills the stage either way: a 352 px GIF is too small to pick a frame from at its own size. */
+video { width: 100%; height: 100%; object-fit: contain; display: block; }
+#empty { position: absolute; color: var(--secondary); font-size: 12pt; }
+#bar { padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.row { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; min-width: 0; }
+.times { font-variant-numeric: tabular-nums; }
+.secondary { color: var(--secondary); }
+#kept { font: 600 12pt "Segoe UI Variable Display", "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+button, select { height: 28px; padding: 0 12px; background: var(--button); color: var(--text); border: 1px solid var(--edge); border-radius: 4px;
+  font: inherit; cursor: pointer; }
+button:hover:not(:disabled), select:hover { background: var(--hover); }
+button:active:not(:disabled) { background: var(--edge); }
+button:disabled { color: var(--secondary); cursor: default; }
+#play { width: 36px; padding: 0; font-size: 11pt; }
+label.check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+label.check input { accent-color: #FFFFFF; margin: 0; }
+#status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--secondary); text-align: right; }
+#status.error { color: var(--error); }
+
+/* Filmstrip timeline: the frames are the track, so you trim against what you see. */
+#track { position: relative; height: 56px; border-radius: 4px; background: var(--button) center/100% 100% no-repeat; cursor: pointer; touch-action: none; }
+.shade { position: absolute; top: 0; bottom: 0; background: var(--cut); pointer-events: none; }
+#shadeL { left: 0; border-radius: 4px 0 0 4px; }
+#shadeR { right: 0; border-radius: 0 4px 4px 0; }
+#keep { position: absolute; top: 0; bottom: 0; border-top: 2px solid var(--text); border-bottom: 2px solid var(--text); pointer-events: none; }
+.handle { position: absolute; top: -2px; bottom: -2px; width: 12px; background: var(--text); cursor: ew-resize; border-radius: 3px; }
+.handle::after { content: ""; position: absolute; left: 5px; top: 20px; bottom: 20px; width: 2px; background: var(--bg); border-radius: 1px; }
+#inH { margin-left: -12px; }
+#playhead { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+kbd { font: inherit; color: var(--text); background: var(--button); border: 1px solid var(--edge); border-radius: 3px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div id="stage"><video id="v" preload="auto"></video><div id="empty">Loading…</div></div>
+<div id="bar">
+  <div class="row">
+    <button id="play" title="Play or pause (Space)">▶</button>
+    <span class="times"><span id="now">0:00.00</span> <span class="secondary">/ <span id="dur">0:00.00</span></span></span>
+    <span class="grow"></span>
+    <span class="secondary">Keeping</span> <span id="kept" class="times">0:00.00</span>
+    <span class="secondary times" id="range"></span>
+  </div>
+  <div id="track">
+    <div class="shade" id="shadeL"></div><div class="shade" id="shadeR"></div><div id="keep"></div>
+    <div class="handle" id="inH" title="Start (I sets it to the playhead)"></div>
+    <div class="handle" id="outH" title="End (O sets it to the playhead)"></div>
+    <div id="playhead"></div>
+  </div>
+  <div class="row">
+    <button id="open">Open…</button>
+    <label class="check" id="muteWrap"><input type="checkbox" id="mute"> No sound</label>
+    <select id="limit" title="Exports bigger than this are redone smaller"></select>
+    <span class="secondary"><kbd>I</kbd> <kbd>O</kbd> set start and end · <kbd>←</kbd> <kbd>→</kbd> frame step</span>
+    <span id="status" class="grow"></span>
+    <button id="reveal" hidden>Show in folder</button>
+    <button class="export" data-kind="SmallMp4">Smaller MP4</button>
+    <button class="export" data-kind="Gif">GIF</button>
+    <button class="export" data-kind="Webm">WebM</button>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const v = $('v'), track = $('track');
+const host = window.chrome?.webview;
+const send = m => host?.postMessage(m);
+// Frame step when the file gives no rate: captures default to 60 fps, and 1/60 s also steps finely through 30 fps sources.
+const STEP_SEC = 1 / 60, MIN_KEEP_SEC = 0.1;
+let dur = 0, inSec = 0, outSec = 0, busy = false, loaded = false;
+
+const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); const r = s - m * 60; return `${m}:${r.toFixed(2).padStart(5, '0')}`; };
+
+function draw() {
+  const p = s => (dur ? s / dur * 100 : 0) + '%';
+  $('shadeL').style.width = p(inSec);
+  $('shadeR').style.width = (100 - (dur ? outSec / dur * 100 : 100)) + '%';
+  $('keep').style.left = p(inSec); $('keep').style.right = $('shadeR').style.width;
+  $('inH').style.left = p(inSec); $('outH').style.left = p(outSec);
+  $('playhead').style.left = p(v.currentTime);
+  $('now').textContent = fmt(v.currentTime);
+  $('kept').textContent = fmt(outSec - inSec);
+  $('range').textContent = inSec > 0 || outSec < dur ? `${fmt(inSec)} – ${fmt(outSec)}` : 'whole clip';
+}
+
+// Playback stays inside the kept stretch, so what plays is what exports.
+function tick() {
+  if (!v.paused && v.currentTime >= outSec) { v.pause(); v.currentTime = outSec; }
+  draw();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+function seek(s) { v.currentTime = Math.min(dur, Math.max(0, s)); draw(); }
+function togglePlay() {
+  if (!loaded) return;
+  if (v.paused) { if (v.currentTime >= outSec - 0.02 || v.currentTime < inSec) v.currentTime = inSec; v.play(); } else v.pause();
+}
+v.addEventListener('play', () => $('play').textContent = '❚❚');
+v.addEventListener('pause', () => $('play').textContent = '▶');
+$('play').onclick = togglePlay;
+v.onclick = togglePlay;
+
+const setIn = s => { inSec = Math.min(Math.max(0, s), outSec - MIN_KEEP_SEC); draw(); };
+const setOut = s => { outSec = Math.max(Math.min(dur, s), inSec + MIN_KEEP_SEC); draw(); };
+
+// One pointer drag on the track: a handle moves its end (and the playhead with it, so you see the frame you are cutting on);
+// anywhere else scrubs.
+function secAt(e) { const r = track.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * dur; }
+track.addEventListener('pointerdown', e => {
+  if (!loaded) return;
+  const what = e.target.id === 'inH' ? 'in' : e.target.id === 'outH' ? 'out' : 'scrub';
+  v.pause();
+  track.setPointerCapture(e.pointerId);
+  const move = ev => {
+    const s = secAt(ev);
+    if (what === 'in') { setIn(s); seek(inSec); } else if (what === 'out') { setOut(s); seek(outSec); } else seek(s);
+  };
+  move(e);
+  track.onpointermove = move;
+  track.onpointerup = () => { track.onpointermove = null; track.onpointerup = null; };
+});
+
+addEventListener('keydown', e => {
+  if (!loaded || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k === ' ') togglePlay();
+  else if (k === 'i') setIn(v.currentTime);
+  else if (k === 'o') setOut(v.currentTime);
+  else if (k === 'arrowleft') { v.pause(); seek(v.currentTime - (e.shiftKey ? 1 : STEP_SEC)); }
+  else if (k === 'arrowright') { v.pause(); seek(v.currentTime + (e.shiftKey ? 1 : STEP_SEC)); }
+  else if (k === 'home') seek(inSec);
+  else if (k === 'end') seek(outSec);
+  else return;
+  e.preventDefault();
+});
+
+function setStatus(text, error) { $('status').textContent = text; $('status').classList.toggle('error', !!error); }
+function setBusy(b) { busy = b; for (const x of document.querySelectorAll('.export, #open')) x.disabled = b || (x.id !== 'open' && !loaded); }
+
+for (const b of document.querySelectorAll('.export')) b.onclick = () => {
+  if (busy || !loaded) return;
+  v.pause();
+  setBusy(true);
+  $('reveal').hidden = true;
+  send({ type: 'export', kind: b.dataset.kind, label: b.textContent, start: inSec, end: outSec, mute: $('mute').checked, limitMB: +$('limit').value,
+         whole: inSec <= 0.001 && outSec >= dur - 0.001 });
+};
+$('open').onclick = () => send({ type: 'open' });
+$('reveal').onclick = () => send({ type: 'reveal' });
+
+// Dropping a file opens it. postMessageWithAdditionalObjects is how WebView2 hands the host a dropped file's real path.
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault();
+  if (!busy && e.dataTransfer.files.length) host?.postMessageWithAdditionalObjects({ type: 'drop' }, e.dataTransfer.files);
+});
+
+v.addEventListener('error', () => { if (v.src) send({ type: 'videoError', code: v.error?.code ?? 0 }); });
+
+host?.addEventListener('message', ({ data: m }) => {
+  if (m.type === 'load') {
+    loaded = false;
+    dur = m.duration; inSec = 0; outSec = dur;
+    $('dur').textContent = fmt(dur);
+    $('empty').hidden = false; $('empty').textContent = 'Loading…';
+    track.style.backgroundImage = '';
+    $('mute').checked = false;
+    $('muteWrap').style.display = m.hasAudio ? '' : 'none';
+    $('limit').innerHTML = m.limits.map(l => `<option value="${l.mb}"${l.mb === m.limitMB ? ' selected' : ''}>${l.label}</option>`).join('');
+    $('reveal').hidden = true;
+    setStatus(m.note || '');
+    v.src = m.url;
+    v.addEventListener('loadeddata', () => {
+      loaded = true; $('empty').hidden = true; setBusy(busy); draw();
+      send({ type: 'loaded', width: v.videoWidth, height: v.videoHeight });
+    }, { once: true });
+  } else if (m.type === 'preparing') {
+    $('empty').hidden = false; $('empty').textContent = m.text;
+  } else if (m.type === 'strip') {
+    track.style.backgroundImage = `url("${m.url}")`;
+  } else if (m.type === 'status') {
+    setStatus(m.text, m.error);
+  } else if (m.type === 'done') {
+    setBusy(false);
+    setStatus(m.text, m.error);
+    $('reveal').hidden = !m.ok;
+  }
+});
+setBusy(false);
+send({ type: 'ready' });
+</script>
+</body>
+</html>

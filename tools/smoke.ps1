@@ -26,7 +26,14 @@ function Probe([string[]]$a) {
 $rec = Probe @('record', $hwnd, 4, $out)
 Probe @('buffer', $hwnd, 12, 6, $out) | Out-Null
 $clip = if ($rec -match '-> (\S+\.mp4)') { $Matches[1] } else { '' }
-if (Test-Path $clip) { Probe @('export', $clip) | Out-Null }
+if (Test-Path $clip) {
+    Probe @('export', $clip) | Out-Null
+    # The editor on that clip and on its own exports: a trimmed MP4 to GIF, a muted WebM cut, and a GIF opened as the source.
+    Probe @('editor', $clip, (Join-Path $out 'ed1'), 0.5, 2.5, 'Gif') | Out-Null
+    $webm = [IO.Path]::ChangeExtension($clip, '.webm'); $gif = [IO.Path]::ChangeExtension($clip, '.gif')
+    if (Test-Path $webm) { Probe @('editor', $webm, (Join-Path $out 'ed2'), 1, 3, 'Webm', 'mute') | Out-Null }
+    if (Test-Path $gif) { Probe @('editor', $gif, (Join-Path $out 'ed3'), 0.5, 2, 'Webm') | Out-Null }
+}
 
 # Whole monitor with system audio, and a buffer kept longer than the old 30 s cap (40 s kept from a 45 s run).
 Probe @('record', 'screen:1', 3, $out, 'System') | Out-Null

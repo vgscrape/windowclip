@@ -224,6 +224,7 @@ sealed class TrayApp : ApplicationContext
         var save = m.Items.Add($"Save last {Clock(TimeSpan.FromSeconds(_buf?.ClipSeconds ?? _s.ClipSeconds))}\t{_s.SaveClipHotkey}", null, (_, _) => OnSaveKey());
         save.Enabled = _buf != null;
         m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("Edit or shrink a video…", null, (_, _) => EditorForm.OpenWithDialog(_s));
         m.Items.Add("Open clips folder", null, (_, _) => OpenFolder());
         m.Items.Add("Settings…", null, (_, _) => ShowSettings());
         m.Items.Add(new ToolStripSeparator());

@@ -9,4 +9,5 @@ Subject: a capture utility a developer leaves running beside games and editors. 
 - **Lead item** of the popup is a thumbnail of the clip's last frame: the real thing you just captured.
 - **Picker frame** around the hovered window uses the tally colour of the mode being started: red for record, green for buffer.
 - **Settings window** uses the popup's flyout palette. Sections are a semibold heading over a `#3A3A3A` rule; plain-language choices ("That app only", "Sharp: text stays crisp") instead of raw values, each number with its unit or cost beside it. Errors in `#FF8A80`.
+- **Editor window** is the same flyout palette in a web page (editor.html). The video fills the stage on black; under it a filmstrip of the clip is the timeline. The kept stretch is outlined in white with white grab handles and the cut parts are dimmed, with no accent colour, since red and green already mean recording and buffering. The kept length is the one Display Semibold number.
 - **Picker hint** pill names both targets: click a window, or Space for the whole screen under the mouse.

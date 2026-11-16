@@ -5,6 +5,9 @@ namespace WindowClip;
 enum ExportKind { SmallMp4, Gif, Webm }
 
 /// <summary>The clip cannot fit the size limit at any watchable setting. <see cref="Short"/> fits the popup status line.</summary>
+/// <summary>The editor's cut: keep <see cref="StartSec"/> to <see cref="EndSec"/> of the source, optionally without its sound.</summary>
+sealed record Edit(double StartSec, double EndSec, bool Mute);
+
 sealed class TooLongForLimitException(string shortText, string message) : Exception(message)
 {
     public string Short { get; } = shortText;
@@ -21,38 +24,56 @@ static class Exporter
     const double MinBitsPerPixel = 0.035;
     const int SizeLimitedFps = 30, SizeLimitedAudioKbps = 64, MinFitWidthPx = 480, MinGifWidthPx = 240, MinGifFps = 6;
 
-    public static string OutputPath(string source, ExportKind kind) =>
-        Path.Combine(Path.GetDirectoryName(source)!, Path.GetFileNameWithoutExtension(source) + kind switch
+    public static string OutputPath(string source, ExportKind kind)
+    {
+        string dir = Path.GetDirectoryName(source)!, name = Path.GetFileNameWithoutExtension(source);
+        string ext = kind switch
         {
             ExportKind.SmallMp4 => "-small.mp4",
             ExportKind.Gif => ".gif",
             ExportKind.Webm => ".webm",
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        });
+        };
+        string dst = Path.Combine(dir, name + ext);
+        // A WebM or GIF opened in the editor and exported as itself would otherwise be overwritten while ffmpeg reads it.
+        return string.Equals(dst, Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase) ? Path.Combine(dir, name + "-small" + Path.GetExtension(ext)) : dst;
+    }
+
+    /// <summary>A cut is its own file next to the source: name-cut.gif, then name-cut-2.gif, so trimming never replaces an earlier export.</summary>
+    static string CutPath(string source, ExportKind kind)
+    {
+        string dir = Path.GetDirectoryName(source)!, name = Path.GetFileNameWithoutExtension(source) + "-cut";
+        string ext = kind switch { ExportKind.SmallMp4 => ".mp4", ExportKind.Gif => ".gif", ExportKind.Webm => ".webm", _ => throw new ArgumentOutOfRangeException(nameof(kind)) };
+        string dst = Path.Combine(dir, name + ext);
+        for (int n = 2; File.Exists(dst); n++) dst = Path.Combine(dir, $"{name}-{n}{ext}");
+        return dst;
+    }
 
     /// <summary>
     /// Encodes at the quality settings first. If that comes out over <see cref="Settings.ShareLimitMB"/>, MP4 and WebM are re-encoded
     /// in two passes at the bitrate that fills the limit, and a GIF is made smaller and choppier until it fits.
     /// </summary>
-    public static async Task<string> ExportAsync(string source, ExportKind kind, Settings s)
+    public static async Task<string> ExportAsync(string source, ExportKind kind, Settings s, Edit? edit = null)
     {
-        string dst = OutputPath(source, kind);
+        string dst = edit == null ? OutputPath(source, kind) : CutPath(source, kind);
         int fps = kind == ExportKind.Gif ? s.GifFps : 0;
         int width = kind == ExportKind.Gif ? s.GifMaxWidthPx : s.ShareMaxWidthPx;
         long limit = (long)s.ShareLimitMB * 1_000_000;
         var src = await ProbeAsync(source);
+        if (edit != null) src = src with { DurationSec = edit.EndSec - edit.StartSec, HasAudio = src.HasAudio && !edit.Mute };
+        string[] input = In(source, edit);
         long size;
         if (kind == ExportKind.Gif)
         {
             // No -fs for GIF: palettegen reads the whole clip before anything is written, so cutting the output saves no time,
             // and the size of a cut-short GIF predicted the whole one badly (an extra attempt in testing).
-            await Ffmpeg.RunAsync(GifArgs(source, width, fps, dst));
+            await Ffmpeg.RunAsync(GifArgs(input, width, fps, dst));
             size = new FileInfo(dst).Length;
         }
-        else size = await RunCappedAsync(QualityArgs(source, kind, s, dst), dst, src, limit);
+        else size = await RunCappedAsync(QualityArgs(input, src, kind, s, dst), dst, src, limit);
         if (limit == 0 || size <= limit) return dst;
-        if (kind == ExportKind.Gif) await ShrinkGifAsync(source, dst, src, width, fps, size, limit);
-        else await FitVideoAsync(source, kind, dst, src, s.ShareMaxWidthPx, limit);
+        if (kind == ExportKind.Gif) await ShrinkGifAsync(input, dst, src, width, fps, size, limit);
+        else await FitVideoAsync(input, kind, dst, src, s.ShareMaxWidthPx, limit);
         return dst;
     }
 
@@ -71,40 +92,61 @@ static class Exporter
 
     // Decoding the 1440p60 capture is about half of each pass; on the GPU it gives the same frames about a third faster.
     // ffmpeg decodes in software by itself where d3d11va is unavailable.
-    static string[] In(string source) => ["-hwaccel", "d3d11va", "-i", source];
+    // The editor's cut seeks before -i (fast, and exact since ffmpeg decodes from the keyframe before it); -t is the kept length.
+    static string[] In(string source, Edit? edit) => edit == null ? ["-hwaccel", "d3d11va", "-i", source]
+        : ["-hwaccel", "d3d11va", "-ss", Sec(edit.StartSec), "-t", Sec(edit.EndSec - edit.StartSec), "-i", source];
 
-    // Never upscale: min() keeps a small window at its own size. -2 keeps height even, which yuv420p needs.
-    static string Fit(int width) => $"scale='min({width},iw)':-2:flags=lanczos";
+    static string Sec(double s) => s.ToString("0.###", CultureInfo.InvariantCulture);
 
-    static string[] QualityArgs(string source, ExportKind kind, Settings s, string dst) => kind switch
+    // Never upscale: min() keeps a small window at its own size. Both sides land on multiples of 16: at 946x684 the AMD decoder
+    // painted the top 9 rows of a VP9 frame solid green in Brave, and frames that size from h264_amf got a green right column;
+    // 944x688 was clean on both. -16 rounds the height to keep the aspect within half a percent; setsar=1 stops players
+    // stretching the frame back by that half a percent.
+    internal const int Align = 16;
+    static string Fit(int width) => $"scale='trunc(min({width},iw)/{Align})*{Align}':-{Align}:flags=lanczos,setsar=1";
+
+    static string[] QualityArgs(string[] input, SourceInfo src, ExportKind kind, Settings s, string dst) => kind switch
     {
         // CPU x264 here, not the GPU encoder: the share copy is made once, so spend time on size instead.
-        ExportKind.SmallMp4 => [.. In(source), "-vf", Fit(s.ShareMaxWidthPx), "-c:v", "libx264", "-preset", "slow", "-crf", s.ShareMp4Crf.ToString(),
-                                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", dst],
-        ExportKind.Webm => [.. In(source), "-vf", Fit(s.ShareMaxWidthPx), "-c:v", "libvpx-vp9", "-crf", s.WebmCrf.ToString(), "-b:v", "0",
-                            "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-c:a", "libopus", "-b:a", "96k", dst],
+        ExportKind.SmallMp4 => [.. input, "-vf", Fit(s.ShareMaxWidthPx), "-c:v", "libx264", "-preset", "slow", "-crf", s.ShareMp4Crf.ToString(),
+                                "-pix_fmt", "yuv420p", .. (src.HasAudio ? new[] { "-c:a", "aac", "-b:a", "128k" } : ["-an"]), "-movflags", "+faststart", dst],
+        // yuv420p for both: a GIF decodes to RGB with alpha, which libvpx refuses outright ("gbrap is not widely supported").
+        ExportKind.Webm => [.. input, "-vf", Fit(s.ShareMaxWidthPx), "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-crf", s.WebmCrf.ToString(), "-b:v", "0",
+                            "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", .. (src.HasAudio ? new[] { "-c:a", "libopus", "-b:a", "96k" } : ["-an"]), dst],
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
     // One palette per clip (stats_mode=diff weights pixels that change, which is what a bug clip is about);
     // rectangle diff_mode re-dithers only the changed area, so static UI does not shimmer between frames.
-    static string[] GifArgs(string source, int width, int fps, string dst) => [.. In(source), "-vf",
+    static string[] GifArgs(string[] input, int width, int fps, string dst) => [.. input, "-vf",
         $"fps={fps},scale='min({width},iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
         "-loop", "0", dst];
 
-    readonly record struct SourceInfo(double DurationSec, int Width, int Height, bool HasAudio);
+    internal readonly record struct SourceInfo(double DurationSec, int Width, int Height, bool HasAudio);
 
-    static async Task<SourceInfo> ProbeAsync(string file)
+    internal static async Task<SourceInfo> ProbeAsync(string file)
     {
         string v = await Ffmpeg.ProbeAsync(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "default=nw=1", file]);
         string a = await Ffmpeg.ProbeAsync(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", file]);
         var kv = v.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                   .Select(l => l.Split('=', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
-        return new(double.Parse(kv["duration"], CultureInfo.InvariantCulture), int.Parse(kv["width"]), int.Parse(kv["height"]), a.Trim().Length > 0);
+        if (!kv.ContainsKey("width")) throw new InvalidDataException($"{Path.GetFileName(file)} has no video in it");
+        double dur = double.TryParse(kv.GetValueOrDefault("duration"), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d : await DecodedDurationAsync(file);
+        return new(dur, int.Parse(kv["width"]), int.Parse(kv["height"]), a.Trim().Length > 0);
+    }
+
+    /// <summary>WebMs written by browsers (MediaRecorder, OBS's browser source) carry no duration; reading the packets through finds it.</summary>
+    static async Task<double> DecodedDurationAsync(string file)
+    {
+        string err = await Ffmpeg.StderrAsync(["-i", file, "-map", "0:v:0", "-c", "copy", "-f", "null", "-"]);
+        var m = System.Text.RegularExpressions.Regex.Matches(err, @"time=(\d+):(\d+):(\d+(?:\.\d+)?)");
+        if (m.Count == 0) throw new InvalidDataException($"could not read the length of {Path.GetFileName(file)}");
+        var g = m[^1].Groups;
+        return int.Parse(g[1].Value) * 3600 + int.Parse(g[2].Value) * 60 + double.Parse(g[3].Value, CultureInfo.InvariantCulture);
     }
 
     /// <summary>Two-pass at the bitrate that fills the limit, at 30 fps, with the width stepped down until each pixel gets enough bits.</summary>
-    static async Task FitVideoAsync(string source, ExportKind kind, string dst, SourceInfo src, int maxWidth, long limit)
+    static async Task FitVideoAsync(string[] input, ExportKind kind, string dst, SourceInfo src, int maxWidth, long limit)
     {
         int audioKbps = src.HasAudio ? SizeLimitedAudioKbps : 0;
         double headroom = kind == ExportKind.Webm ? Vp9Headroom : FitHeadroom;
@@ -115,7 +157,7 @@ static class Exporter
 
         int width = Math.Min(maxWidth, src.Width);
         while (width > MinFitWidthPx && videoKbps * 1000 / (width * (double)src.Height / src.Width * width * SizeLimitedFps) < MinBitsPerPixel)
-            width = Math.Max(MinFitWidthPx, width * 3 / 4 / 2 * 2);
+            width = Math.Max(MinFitWidthPx, width * 3 / 4 / Align * Align);
 
         string log = Path.Combine(Paths.Work, "2pass-" + Path.GetFileNameWithoutExtension(dst));
         for (int attempt = 0; ; attempt++)
@@ -124,14 +166,14 @@ static class Exporter
             string vf = $"fps={SizeLimitedFps}," + Fit(width);
             // VP9 pass 1 only gathers statistics: speed 8 there cut it from 29 s to 17 s on a 30 s 1440p clip. Pass 2, where quality is decided, stays at 4.
             string[] Codec(int vp9Speed) => kind == ExportKind.Webm
-                ? ["-c:v", "libvpx-vp9", "-b:v", kbps, "-row-mt", "1", "-deadline", "good", "-cpu-used", vp9Speed.ToString(CultureInfo.InvariantCulture)]
+                ? ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", kbps, "-row-mt", "1", "-deadline", "good", "-cpu-used", vp9Speed.ToString(CultureInfo.InvariantCulture)]
                 : ["-c:v", "libx264", "-preset", "slow", "-b:v", kbps, "-pix_fmt", "yuv420p"];
             string[] audio = !src.HasAudio ? ["-an"]
                 : kind == ExportKind.Webm ? ["-c:a", "libopus", "-b:a", $"{audioKbps}k"] : ["-c:a", "aac", "-b:a", $"{audioKbps}k"];
             try
             {
-                await Ffmpeg.RunAsync([.. In(source), "-vf", vf, .. Codec(8), "-pass", "1", "-passlogfile", log, "-an", "-f", "null", "NUL"]);
-                await Ffmpeg.RunAsync([.. In(source), "-vf", vf, .. Codec(4), "-pass", "2", "-passlogfile", log, .. audio,
+                await Ffmpeg.RunAsync([.. input, "-vf", vf, .. Codec(8), "-pass", "1", "-passlogfile", log, "-an", "-f", "null", "NUL"]);
+                await Ffmpeg.RunAsync([.. input, "-vf", vf, .. Codec(4), "-pass", "2", "-passlogfile", log, .. audio,
                                        .. (kind == ExportKind.SmallMp4 ? new[] { "-movflags", "+faststart" } : []), dst]);
             }
             finally
@@ -147,7 +189,7 @@ static class Exporter
     }
 
     /// <summary>GIF size has no bitrate knob, but it scales with pixels times frames: shrink the area by the overshoot, then the frame rate.</summary>
-    static async Task ShrinkGifAsync(string source, string dst, SourceInfo src, int width, int fps, long size, long limit)
+    static async Task ShrinkGifAsync(string[] input, string dst, SourceInfo src, int width, int fps, long size, long limit)
     {
         width = Math.Min(width, src.Width);
         for (int attempt = 0; attempt < 6; attempt++)
@@ -162,7 +204,7 @@ static class Exporter
                 width = MinGifWidthPx;
                 fps = Math.Max(MinGifFps, (int)(fps * areaLeft));
             }
-            await Ffmpeg.RunAsync(GifArgs(source, width, fps, dst));
+            await Ffmpeg.RunAsync(GifArgs(input, width, fps, dst));
             size = new FileInfo(dst).Length;
             Paths.Write($"fit Gif {Path.GetFileName(dst)}: {width}px {fps} fps -> {size / 1e6:0.00} MB (limit {limit / 1e6:0} MB)");
             if (size <= limit) return;
