@@ -28,8 +28,8 @@ sealed class SettingsForm : Form
     static readonly (string label, int qp)[] Qualities = [("Sharp: text stays crisp, bigger files", 22), ("Balanced", 26), ("Small: softer detail", 30)];
     static readonly (string label, string value)[] WindowAudioLabels = [("That app only", "App"), ("Everything you hear", "System"), ("No sound", "Off")];
     static readonly (string label, string value)[] ScreenAudioLabels = [("Everything you hear", "System"), ("No sound", "Off")];
-    static readonly (string label, int mb)[] Limits = [("No limit", 0), ("5 MB", 5), ("10 MB: Discord without Nitro", 10), ("25 MB", 25), ("50 MB: Discord with Nitro Basic", 50)];
-    static string LimitLabel(int mb) => Limits.FirstOrDefault(l => l.mb == mb).label ?? $"{mb} MB";
+    static readonly (string label, double mb)[] Limits = [("No limit", 0), ("5 MB", 5), ("10 MB: Discord without Nitro", 10), ("25 MB", 25), ("50 MB: Discord with Nitro Basic", 50)];
+    static string LimitLabel(double mb) => Limits.FirstOrDefault(l => l.mb == mb).label ?? Settings.LimitText(mb);
 
     public SettingsForm(Settings current, Func<Settings, List<string>> apply, bool captureRunning)
     {
@@ -99,8 +99,9 @@ sealed class SettingsForm : Form
 
         Section("Sharing", "Sizes for the Smaller MP4, WebM and GIF buttons. Clips are never upscaled.");
         _limit = Row("Keep each file under", Combo(Limits.Select(l => l.label), LimitLabel(current.ShareLimitMB)));
+        _limit.DropDownStyle = ComboBoxStyle.DropDown; // pick a preset or type any size, such as 7.5
         _grid.Controls.Add(new Label(), 0, _grid.RowCount);
-        _grid.Controls.Add(Hint("Only a file that comes out bigger is redone: lower bitrate for MP4 and WebM, smaller and choppier for GIF."), 1, _grid.RowCount++);
+        _grid.Controls.Add(Hint("Pick one or type any size in MB. Only a file that comes out bigger is redone: lower bitrate for MP4 and WebM, smaller and choppier for GIF."), 1, _grid.RowCount++);
         _shareWidth = Row("MP4 and WebM width (px)", new NumericUpDown { Minimum = 320, Maximum = 3840, Increment = 160, Value = current.ShareMaxWidthPx, Width = 100 });
         _gifWidth = Row("GIF width (px)", new NumericUpDown { Minimum = 160, Maximum = 1920, Increment = 80, Value = current.GifMaxWidthPx, Width = 100 });
         _gifFps = Row("GIF frame rate", new NumericUpDown { Minimum = 1, Maximum = 50, Value = current.GifFps, Width = 100 });
@@ -184,8 +185,8 @@ sealed class SettingsForm : Form
         next.ClipSeconds = (int)_clipSec.Value;
         next.OutputDir = _outDir.Text.Trim();
         next.ShareMaxWidthPx = (int)_shareWidth.Value;
-        string limit = (string)_limit.SelectedItem!;
-        next.ShareLimitMB = Limits.FirstOrDefault(l => l.label == limit).label != null ? Limits.First(l => l.label == limit).mb : int.Parse(limit.Split(' ')[0]);
+        if (Settings.ParseLimitMB(_limit.Text) is not { } limitMB) { _error.Text = "Type a size in MB for the file limit, such as 8 or 7.5, or pick No limit."; return; }
+        next.ShareLimitMB = limitMB;
         next.GifMaxWidthPx = (int)_gifWidth.Value;
         next.GifFps = (int)_gifFps.Value;
 

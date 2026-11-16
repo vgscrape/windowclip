@@ -24,11 +24,11 @@ dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true 
 | Ctrl+Alt+B | Same pick, but keeps only the last 30 s (up to an hour, in settings). Press again to stop. |
 | Ctrl+Alt+C | Save the buffered stretch. The buffer keeps running. |
 
-**Editing and shrinking old clips:** tray menu → *Edit or shrink a video…* (or *Edit* on the clip popup) opens any MP4, WebM or GIF. Drag the white handles on the filmstrip, or press I and O at the playhead, to keep a stretch; tick *No sound* to drop the audio; pick a size limit and press Smaller MP4, GIF or WebM. The result lands next to the source (`name-cut.webm`, or `name-small.mp4` when nothing was trimmed) and goes on the clipboard. Space plays, ←/→ step a frame (Shift for a second). Drop another file on the window to switch to it.
+**Editing and shrinking old clips:** tray menu → *Edit or shrink a video…* (or *Edit* on the clip popup) opens any MP4, WebM or GIF. Drag the white handles on the filmstrip, or press I and O at the playhead, to keep a stretch; tick *No sound* to drop the audio; type a size limit in MB (any number, such as 7.5; empty for none) and press Smaller MP4, GIF or WebM. The result lands next to the source (`name-cut.webm`, or `name-small.mp4` when nothing was trimmed) and goes on the clipboard. Space plays, ←/→ step a frame (Shift for a second). Drop another file on the window to switch to it.
 
 Recordings and exports are cut to sizes that are multiples of 16 (at most 8 px off each edge): at other sizes GPU video decoders in browsers and Discord painted a green strip along the top of WebMs and down the right of MP4s.
 
-Esc or right-click cancels picking. Clips go to `Videos\WindowClip`. Tray menu → Settings changes hotkeys, frame rate, quality, sound sources, buffer length, save folder and export sizes; they apply on Save. The log is `%LOCALAPPDATA%\WindowClip\log.txt`.
+Esc or right-click cancels picking. Clips go to `Videos\WindowClip`. Tray menu → Settings changes hotkeys, frame rate, quality, sound sources, buffer length, save folder and export sizes (the file size limit takes any MB value); they apply on Save. The log is `%LOCALAPPDATA%\WindowClip\log.txt`.
 
 If the microphone you picked delivers nothing but silence (muted, or a headset switched off), the clip popup says so.
 

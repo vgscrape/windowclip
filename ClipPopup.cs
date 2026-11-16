@@ -167,7 +167,8 @@ sealed class ClipPopup : Form
         if (!IsDisposed) _status.Text = status;
     }
 
-    static string Mb(long bytes) => bytes < 1024 * 1024 ? $"{bytes / 1024.0:0} KB" : $"{bytes / 1048576.0:0.0} MB";
+    // Decimal MB, the unit the size limit and Discord use, so a file under "10 MB" never reads as more.
+    static string Mb(long bytes) => bytes < 1_000_000 ? $"{bytes / 1000.0:0} KB" : $"{bytes / 1e6:0.00} MB";
 
     protected override bool ShowWithoutActivation => true;
 

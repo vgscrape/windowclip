@@ -58,7 +58,7 @@ static class Exporter
         string dst = edit == null ? OutputPath(source, kind) : CutPath(source, kind);
         int fps = kind == ExportKind.Gif ? s.GifFps : 0;
         int width = kind == ExportKind.Gif ? s.GifMaxWidthPx : s.ShareMaxWidthPx;
-        long limit = (long)s.ShareLimitMB * 1_000_000;
+        long limit = (long)(s.ShareLimitMB * 1_000_000);
         var src = await ProbeAsync(source);
         if (edit != null) src = src with { DurationSec = edit.EndSec - edit.StartSec, HasAudio = src.HasAudio && !edit.Mute };
         string[] input = In(source, edit);
@@ -153,7 +153,7 @@ static class Exporter
         double videoKbps = limit * 8 * headroom / src.DurationSec / 1000 - audioKbps;
         // 50 kb/s is a slideshow; better to say so than hand over mush.
         if (videoKbps < 50)
-            throw new TooLongForLimitException($"Too long for {limit / 1_000_000} MB", $"{src.DurationSec:0} s is too long to fit in {limit / 1_000_000} MB. Raise the limit in Settings or save a shorter clip.");
+            throw new TooLongForLimitException($"Too long for {Settings.LimitText(limit / 1e6)}", $"{src.DurationSec:0} s is too long to fit in {Settings.LimitText(limit / 1e6)}. Raise the limit or save a shorter clip.");
 
         int width = Math.Min(maxWidth, src.Width);
         while (width > MinFitWidthPx && videoKbps * 1000 / (width * (double)src.Height / src.Width * width * SizeLimitedFps) < MinBitsPerPixel)
@@ -183,7 +183,7 @@ static class Exporter
             long size = new FileInfo(dst).Length;
             Paths.Write($"fit {kind} {Path.GetFileName(dst)}: {width}px {kbps} -> {size / 1e6:0.00} MB (limit {limit / 1e6:0} MB, {size / (limit * headroom) - 1:+0%;-0%} vs target)");
             if (size <= limit) return;
-            if (attempt == 2) throw new InvalidOperationException($"could not get {Path.GetFileName(dst)} under {limit / 1_000_000} MB (last try {size / 1e6:0.0} MB)");
+            if (attempt == 2) throw new InvalidOperationException($"could not get {Path.GetFileName(dst)} under {Settings.LimitText(limit / 1e6)} (last try {size / 1e6:0.0} MB)");
             videoKbps *= (double)limit / size * headroom;
         }
     }
@@ -210,7 +210,7 @@ static class Exporter
             if (size <= limit) return;
         }
         File.Delete(dst);
-        throw new TooLongForLimitException($"Too long for a {limit / 1_000_000} MB GIF; try WebM", $"a {src.DurationSec:0} s GIF does not fit in {limit / 1_000_000} MB even at {MinGifWidthPx} px and {MinGifFps} fps. Use WebM, which is far smaller.");
+        throw new TooLongForLimitException($"Too long for a {Settings.LimitText(limit / 1e6)} GIF; try WebM", $"a {src.DurationSec:0} s GIF does not fit in {Settings.LimitText(limit / 1e6)} even at {MinGifWidthPx} px and {MinGifFps} fps. Use WebM, which is far smaller.");
     }
 
     /// <summary>Last frame of the clip, which is usually where the thing you wanted to show just happened.</summary>

@@ -12,7 +12,7 @@ static class Probes
 {
     const string Usage = "probes: record <target> <sec> <outDir> [App|System|Off] | buffer <target> <runSec> <clipSec> <outDir> [App|System|Off] | " +
                          "sync <outDir> | export <file> [limitMB] | popup <file> <target> <png> | settings <png> | tray <outDir> | " +
-                         "editor <file> <outDir> <startSec> <endSec> <SmallMp4|Gif|Webm> [mute]";
+                         "editor <file> <outDir> <startSec> <endSec> <SmallMp4|Gif|Webm> [mute] [limit=<MB>]";
 
     public static int Run(string[] a, Settings s)
     {
@@ -23,11 +23,14 @@ static class Probes
                 case "record": Record(Target(a[1]), Num(a[2]), a[3], WithAudio(s, a.ElementAtOrDefault(4))).GetAwaiter().GetResult(); break;
                 case "buffer": Buffer(Target(a[1]), int.Parse(a[2]), int.Parse(a[3]), a[4], WithAudio(s, a.ElementAtOrDefault(5))).GetAwaiter().GetResult(); break;
                 case "sync": Sync(a[1], s); break;
-                case "export": if (a.Length > 2) s.ShareLimitMB = int.Parse(a[2]); Export(a[1], s).GetAwaiter().GetResult(); break;
+                case "export": if (a.Length > 2) s.ShareLimitMB = Num(a[2]); Export(a[1], s).GetAwaiter().GetResult(); break;
                 case "popup": Popup(a[1], Target(a[2]), a[3], s); break;
                 case "settings": SettingsShot(a[1], s); break;
                 case "tray": return Tray(a[1], s);
-                case "editor": return Editor(a[1], a[2], Num(a[3]), Num(a[4]), Enum.Parse<ExportKind>(a[5]), a.ElementAtOrDefault(6) == "mute", s);
+                case "editor":
+                    // Extra words after the kind: "mute", and "limit=7.5" for the size the editor opens with.
+                    if (a.Skip(6).FirstOrDefault(x => x.StartsWith("limit=", StringComparison.Ordinal)) is { } lim) s.ShareLimitMB = Num(lim[6..]);
+                    return Editor(a[1], a[2], Num(a[3]), Num(a[4]), Enum.Parse<ExportKind>(a[5]), a.Skip(6).Contains("mute"), s);
                 default: throw new ArgumentException(Usage);
             }
             return 0;
@@ -211,7 +214,7 @@ static class Probes
             catch (TooLongForLimitException e) { Console.WriteLine($"OK export {kind} refused: {e.Message}"); continue; }
             long bytes = new FileInfo(path).Length;
             await CheckAligned(kind, path);
-            if (s.ShareLimitMB > 0 && bytes > s.ShareLimitMB * 1_000_000L) throw new InvalidOperationException($"{kind} is {bytes / 1e6:0.00} MB, over the {s.ShareLimitMB} MB limit");
+            if (s.ShareLimitMB > 0 && bytes > s.ShareLimitMB * 1_000_000) throw new InvalidOperationException($"{kind} is {bytes / 1e6:0.00} MB, over the {s.ShareLimitMB} MB limit");
             Console.WriteLine($"OK export {kind} {bytes / 1e6:0.00} MB in {sw.Elapsed.TotalSeconds:0.0}s -> {path}");
         }
     }

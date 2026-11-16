@@ -31,7 +31,7 @@ public sealed class Settings
 
     public int ShareMaxWidthPx { get; set; } = 1280;
     /// <summary>Exports bigger than this are re-encoded to fit; 0 = no limit. 10 is Discord's upload cap without Nitro.</summary>
-    public int ShareLimitMB { get; set; } = 10;
+    public double ShareLimitMB { get; set; } = 10;
     /// <summary>libx264 CRF for "Smaller MP4". 28 roughly quarters a capture-QP file while text stays legible at 1280 wide.</summary>
     public int ShareMp4Crf { get; set; } = 28;
     public int WebmCrf { get; set; } = 36;
@@ -53,6 +53,17 @@ public sealed class Settings
     public static readonly string[] WindowAudioChoices = ["App", "System", "Off"];
     public static readonly string[] ScreenAudioChoices = ["System", "Off"];
 
+    /// <summary>"7.5", "7.5 MB", "10 MB: Discord without Nitro", "no limit" or blank: the MB in it, 0 for none. Null if there is no number.</summary>
+    public static double? ParseLimitMB(string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0 || text.StartsWith("no", StringComparison.OrdinalIgnoreCase)) return 0;
+        var m = System.Text.RegularExpressions.Regex.Match(text, @"^\d+(?:[.,]\d+)?");
+        return m.Success ? double.Parse(m.Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture) : null;
+    }
+
+    public static string LimitText(double mb) => mb.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+
     public static Settings Load()
     {
         if (!File.Exists(FilePath))
@@ -73,7 +84,7 @@ public sealed class Settings
         if (ClipSeconds is < 4 or > 3600) throw new InvalidDataException($"ClipSeconds must be 4-3600, got {ClipSeconds}");
         if (CaptureFps is < 5 or > 240) throw new InvalidDataException($"CaptureFps must be 5-240, got {CaptureFps}");
         if (CaptureQp is < 10 or > 45) throw new InvalidDataException($"CaptureQp must be 10-45, got {CaptureQp}");
-        if (ShareLimitMB is < 0 or > 2000) throw new InvalidDataException($"ShareLimitMB must be 0 (no limit) to 2000, got {ShareLimitMB}");
+        if (ShareLimitMB is < 0 or > 2000) throw new InvalidDataException($"The size limit must be 0 (no limit) to 2000 MB, got {ShareLimitMB}");
         if (GifFps is < 1 or > 50) throw new InvalidDataException($"GifFps must be 1-50, got {GifFps}");
         if (!WindowAudioChoices.Contains(WindowAudio)) throw new InvalidDataException($"WindowAudio must be one of {string.Join(", ", WindowAudioChoices)}, got {WindowAudio}");
         if (!ScreenAudioChoices.Contains(ScreenAudio)) throw new InvalidDataException($"ScreenAudio must be one of {string.Join(", ", ScreenAudioChoices)}, got {ScreenAudio}");

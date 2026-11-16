@@ -24,6 +24,10 @@ video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .times { font-variant-numeric: tabular-nums; }
 .secondary { color: var(--secondary); }
 #kept { font: 600 12pt "Segoe UI Variable Display", "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+input.mb { width: 64px; height: 28px; padding: 0 8px; background: var(--button); color: var(--text); border: 1px solid var(--edge); border-radius: 4px;
+  font: inherit; font-variant-numeric: tabular-nums; }
+input.mb:focus { outline: none; border-color: var(--secondary); }
+input.mb::placeholder { color: var(--secondary); }
 button, select { height: 28px; padding: 0 12px; background: var(--button); color: var(--text); border: 1px solid var(--edge); border-radius: 4px;
   font: inherit; cursor: pointer; }
 button:hover:not(:disabled), select:hover { background: var(--hover); }
@@ -68,7 +72,9 @@ kbd { font: inherit; color: var(--text); background: var(--button); border: 1px 
   <div class="row">
     <button id="open">Open…</button>
     <label class="check" id="muteWrap"><input type="checkbox" id="mute"> No sound</label>
-    <select id="limit" title="Exports bigger than this are redone smaller"></select>
+    <label class="check" title="Exports bigger than this are redone smaller. Leave empty for no limit.">Under
+      <input class="mb" id="limit" type="number" min="0" max="2000" step="any" placeholder="any" list="presets"> MB</label>
+    <datalist id="presets"><option value="5"><option value="8"><option value="10"><option value="25"><option value="50"><option value="100"></datalist>
     <span class="secondary"><kbd>I</kbd> <kbd>O</kbd> set start and end · <kbd>←</kbd> <kbd>→</kbd> frame step</span>
     <span id="status" class="grow"></span>
     <button id="reveal" hidden>Show in folder</button>
@@ -139,7 +145,8 @@ track.addEventListener('pointerdown', e => {
 });
 
 addEventListener('keydown', e => {
-  if (!loaded || e.target.tagName === 'SELECT') return;
+  // Typing a size must not trigger I, O or arrow shortcuts.
+  if (!loaded || e.target.tagName === 'INPUT' && e.target.type === 'number') return;
   const k = e.key.toLowerCase();
   if (k === ' ') togglePlay();
   else if (k === 'i') setIn(v.currentTime);
@@ -157,10 +164,12 @@ function setBusy(b) { busy = b; for (const x of document.querySelectorAll('.expo
 
 for (const b of document.querySelectorAll('.export')) b.onclick = () => {
   if (busy || !loaded) return;
+  const mb = $('limit').value.trim() === '' ? 0 : +$('limit').value;
+  if (!(mb >= 0 && mb <= 2000)) { setStatus('Size limit must be 0 to 2000 MB, or empty for none', true); return; }
   v.pause();
   setBusy(true);
   $('reveal').hidden = true;
-  send({ type: 'export', kind: b.dataset.kind, label: b.textContent, start: inSec, end: outSec, mute: $('mute').checked, limitMB: +$('limit').value,
+  send({ type: 'export', kind: b.dataset.kind, label: b.textContent, start: inSec, end: outSec, mute: $('mute').checked, limitMB: mb,
          whole: inSec <= 0.001 && outSec >= dur - 0.001 });
 };
 $('open').onclick = () => send({ type: 'open' });
@@ -184,7 +193,7 @@ host?.addEventListener('message', ({ data: m }) => {
     track.style.backgroundImage = '';
     $('mute').checked = false;
     $('muteWrap').style.display = m.hasAudio ? '' : 'none';
-    $('limit').innerHTML = m.limits.map(l => `<option value="${l.mb}"${l.mb === m.limitMB ? ' selected' : ''}>${l.label}</option>`).join('');
+    $('limit').value = m.limitMB > 0 ? m.limitMB : '';
     $('reveal').hidden = true;
     setStatus(m.note || '');
     v.src = m.url;

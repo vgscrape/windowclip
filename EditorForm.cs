@@ -18,7 +18,6 @@ sealed class EditorForm : Form
     // Played as they are; anything else (GIF, MKV, odd codecs) gets a quick H.264 stand-in first, since <video> cannot seek a GIF.
     static readonly string[] PlaysDirectly = [".mp4", ".webm", ".m4v"];
     const int StripFrames = 24, StripHeightPx = 56, ProxyMaxWidthPx = 1280;
-    static readonly (string label, int mb)[] Limits = [("No size limit", 0), ("Under 5 MB", 5), ("Under 10 MB", 10), ("Under 25 MB", 25), ("Under 50 MB", 50)];
     static Task<CoreWebView2Environment>? _env;
 
     readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x20, 0x20, 0x20) };
@@ -110,7 +109,7 @@ sealed class EditorForm : Form
             case "export":
                 await ExportAsync(Enum.Parse<ExportKind>(m.GetProperty("kind").GetString()!), m.GetProperty("label").GetString()!,
                     m.GetProperty("start").GetDouble(), m.GetProperty("end").GetDouble(), m.GetProperty("mute").GetBoolean(),
-                    m.GetProperty("limitMB").GetInt32(), m.GetProperty("whole").GetBoolean());
+                    m.GetProperty("limitMB").GetDouble(), m.GetProperty("whole").GetBoolean());
                 break;
         }
     }
@@ -145,15 +144,12 @@ sealed class EditorForm : Form
             play = await ProxyAsync(_file, _info.HasAudio);
             if (id != _loadId) return;
         }
-        int limit = _s.ShareLimitMB;
-        var limits = Limits.Any(l => l.mb == limit) ? Limits : [.. Limits, ($"Under {limit} MB", limit)];
         Post(new
         {
             type = "load",
             // The query string keeps the browser from replaying a cached copy of a file that has since been overwritten.
             url = $"{new Uri(play).AbsoluteUri}?v={File.GetLastWriteTimeUtc(play).Ticks}",
-            duration = _info.DurationSec, hasAudio = _info.HasAudio, limitMB = limit,
-            limits = limits.Select(l => new { l.label, l.mb }),
+            duration = _info.DurationSec, hasAudio = _info.HasAudio, limitMB = _s.ShareLimitMB,
             note = $"{Path.GetFileName(_file)} · {_info.Width}×{_info.Height} · {Mb(new FileInfo(_file).Length)}",
         });
     }
@@ -189,7 +185,7 @@ sealed class EditorForm : Form
         Post(new { type = "strip", url = $"{new Uri(png).AbsoluteUri}?v={File.GetLastWriteTimeUtc(png).Ticks}" });
     }
 
-    async Task ExportAsync(ExportKind kind, string label, double start, double end, bool mute, int limitMB, bool whole)
+    async Task ExportAsync(ExportKind kind, string label, double start, double end, bool mute, double limitMB, bool whole)
     {
         var s = _s.Clone();
         s.ShareLimitMB = limitMB;
@@ -243,7 +239,8 @@ sealed class EditorForm : Form
         return Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes($"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}")))[..12];
     }
 
-    static string Mb(long bytes) => bytes < 1024 * 1024 ? $"{bytes / 1024.0:0} KB" : $"{bytes / 1048576.0:0.0} MB";
+    // Decimal MB, the unit the size limit and Discord use, so a file under "10 MB" never reads as more.
+    static string Mb(long bytes) => bytes < 1_000_000 ? $"{bytes / 1000.0:0} KB" : $"{bytes / 1e6:0.00} MB";
 
     protected override void OnHandleCreated(EventArgs e)
     {
