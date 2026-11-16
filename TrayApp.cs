@@ -260,6 +260,9 @@ sealed class TrayApp : ApplicationContext
         base.Dispose(disposing);
     }
 
+    /// <summary>The app icon (tally lamp in its housing) for windows and the taskbar; the tray keeps the bare state dot.</summary>
+    public static Icon AppIcon() => new(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("WindowClip.ico")!);
+
     /// <summary>Tally lamp: hollow ring when idle, filled when the camera is live.</summary>
     public static Icon Tally(Color c, bool filled, int size = 0)
     {

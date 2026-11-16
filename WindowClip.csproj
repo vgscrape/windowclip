@@ -13,10 +13,13 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>WindowClip</AssemblyName>
     <RootNamespace>WindowClip</RootNamespace>
+    <!-- Drawn by tools/make-icon.ps1. -->
+    <ApplicationIcon>WindowClip.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="editor.html" LogicalName="editor.html" />
+    <EmbeddedResource Include="WindowClip.ico" LogicalName="WindowClip.ico" />
   </ItemGroup>
 
   <ItemGroup>

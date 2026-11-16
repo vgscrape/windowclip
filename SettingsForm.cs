@@ -36,7 +36,7 @@ sealed class SettingsForm : Form
         _orig = current;
         _apply = apply;
         Text = "WindowClip settings";
-        Icon = TrayApp.Tally(TrayApp.OnAir, filled: true, size: 32);
+        Icon = TrayApp.AppIcon();
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;

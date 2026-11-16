@@ -41,7 +41,7 @@ sealed class EditorForm : Form
         _file = Path.GetFullPath(file);
         _s = s;
         Text = "WindowClip editor";
-        Icon = TrayApp.Tally(TrayApp.OnAir, filled: true, size: 32);
+        Icon = TrayApp.AppIcon();
         BackColor = Color.FromArgb(0x20, 0x20, 0x20);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
