@@ -170,7 +170,9 @@ sealed class TrayApp : ApplicationContext
     internal void Report(Exception e)
     {
         Paths.Write("error: " + e);
-        Notify(e.Message);
+        // Some exceptions carry no message (a missing assembly gave an empty FileNotFoundException), and the tray balloon refuses
+        // blank text, which turned one error into a second, unreadable one.
+        Notify(e.Message.Trim().Length > 0 ? e.Message : $"Something went wrong ({e.GetType().Name}). Details are in {Paths.Log}");
     }
 
     // ---- settings ----
